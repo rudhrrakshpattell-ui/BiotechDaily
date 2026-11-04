@@ -1,7 +1,8 @@
-// Funding rounds extracted from live news headlines ("Enveda reaps $311M series E ...").
-// Only covers rounds the news feeds report, i.e. roughly the last 1-2 weeks.
+// Funding rounds extracted from news headlines ("Enveda reaps $311M series E ..."): the live newsroom feeds
+// plus Google News searches for biotech financings, which reach back about a month. Rounds older than
+// MAX_AGE_DAYS are dropped.
 import { getLiveNews } from './news.js';
-import { classify, hash } from './rss.js';
+import { cachedLoader, classify, fetchAll, fetchFeed, hash, parseDate, stripHtml, text } from './rss.js';
 import { categoryById } from '../src/data/categories.js';
 
 // Verbs that on their own signal a company raising money.
@@ -12,8 +13,12 @@ const VERB_RE = new RegExp(`\\s(${RAISE_VERBS}|${WEAK_VERBS})\\b`, 'i');
 const STRONG_RE = new RegExp(`^(${RAISE_VERBS})$`, 'i');
 const FINANCING_RE = /\b(series [a-h]|seed|pre-seed|ipo|financing|funding|round|venture|private placement)\b/i;
 // Headlines with money in them that are about something other than a company raising capital.
-const EXCLUDE_RE = /\b(deal|pact|acqui\w*|buyout|merger|licens\w*|partnership|collaboration|contract|settle\w*|lawsuit|layoffs?|prospect|market to|fund (?:launch|close)|vc firm|new [\w ]{0,24}funds?|largest fundraise|to (?:back|invest in) [\w ]{0,30}(?:players|companies|startups|biotechs))\b/i;
+const EXCLUDE_RE = /\b(deal|pact|acqui\w*|buyout|merger|licens\w*|partnership|collaboration|contract|settle\w*|lawsuit|layoffs?|prospect|market to|fund (?:launch|close)|vc firm|biotech vc|venture builder|first close|investment fund|inaugural [\w ]{0,24}fund|new [\w ]{0,24}funds?|largest fundraise|for up to|to (?:back|invest in) [\w ]{0,30}(?:players|companies|startups|biotechs))\b/i;
 const NOT_A_NAME = /\b(ceo|founder|former|executive|biotechs|startups|investors)\b/i;
+// Buying drugs or rights with money is a deal, not a raise: "Biossil snags Theriva's ... portfolio for up to $91M".
+const ASSET_DEAL_RE = /\b(snags|buys|acquires|picks up|grabs|scoops up)\b.*\b(portfolio|assets?|rights|programs?)\b/i;
+// Labels in front of a name that aren't part of it: "AI Biotech Iambic", "Cambridge's Neela Biotech".
+const DESCRIPTOR = /^(ai|biotech|pharma|startup|drugmaker|unicorn)$/i;
 
 const FX_TO_USD = { $: 1, US$: 1, USD: 1, '€': 1.1, EUR: 1.1, '£': 1.3, GBP: 1.3, CHF: 1.1 };
 
@@ -48,14 +53,15 @@ function parseStage(text) {
 
 // Company = the run of capitalized words right before the verb: "RNAi drug specialist ADARx raises" -> "ADARx".
 function parseCompany(beforeVerb) {
-  // "Biogen-backed Estuary" -> "Estuary".
-  const tokens = beforeVerb.replace(/[’']s$/, '').split(/\s+/).filter((w) => !/-backed$/i.test(w));
+  // "Biogen-backed Estuary" / "OpenAI-funded Biossil" -> "Estuary" / "Biossil".
+  const tokens = beforeVerb.replace(/[’']s$/, '').replace(/[™®]/g, '').split(/\s+/).filter((w) => !/-(backed|funded)$/i.test(w));
   const name = [];
   for (let i = tokens.length - 1; i >= 0 && name.length < 5; i--) {
     const t = tokens[i].replace(/[,:;“”"]/g, '');
-    if (!/^[A-Z0-9]/.test(t)) break;
+    if (!/^[A-Z0-9]/.test(t) || /[’']s$/.test(t)) break; // stop at a possessive: "Cambridge's"
     name.unshift(t);
   }
+  while (name.length > 1 && DESCRIPTOR.test(name[0])) name.shift();
   const result = name.join(' ');
   return result.length >= 2 && !NOT_A_NAME.test(result) ? result : null;
 }
@@ -87,9 +93,11 @@ const INVESTORS_RE = /\bled by ([A-Z][\w&.'’\- ]+?)(?:,| with | and (?:joined|
 
 export function parseRound(story) {
   const title = story.title;
-  if (EXCLUDE_RE.test(title)) return null;
+  if (EXCLUDE_RE.test(title) || ASSET_DEAL_RE.test(title)) return null;
   const verb = title.match(VERB_RE);
   if (!verb) return null;
+  // "TRexBio, Retension raise $161.7M in IPOs": several companies sharing one total.
+  if (/,\s*\S+\s*$/.test(title.slice(0, verb.index))) return null;
   if (!STRONG_RE.test(verb[1]) && !FINANCING_RE.test(title)) return null;
   const amount = parseAmount(title.slice(verb.index));
   if (!amount) return null;
@@ -148,9 +156,51 @@ export function mergeRounds(rounds) {
   return merged;
 }
 
+const MAX_AGE_DAYS = 30;
+const DAY_MS = 24 * 3600 * 1000;
+
+// Google News searches for financing headlines. Titles end in " - Publisher"; links go via news.google.com.
+const SEARCH_FEEDS = [
+  { name: 'Google News: biotech raises', query: 'biotech (raises OR "series A" OR "series B" OR IPO) when:30d' },
+  { name: 'Google News: financings', query: '(biotech OR therapeutics OR pharma) ("seed round" OR "series C" OR financing) raises when:30d' },
+].map((f) => ({ ...f, url: `https://news.google.com/rss/search?q=${encodeURIComponent(f.query)}&hl=en-US&gl=US&ceid=US:en` }));
+
+async function loadSearchStories() {
+  const { values, errors } = await fetchAll(SEARCH_FEEDS, async ({ url }) => {
+    const { items } = await fetchFeed(url);
+    return items.map((it) => {
+      const raw = stripHtml(text(it.title));
+      const source = stripHtml(text(it.source)) || raw.split(' - ').at(-1);
+      const date = parseDate(it.pubDate);
+      const link = text(Array.isArray(it.link) ? it.link[0] : it.link);
+      return date && link && { title: raw.replace(/\s+-\s+[^-]+$/, ''), summary: '', url: link, source, date: date.toISOString() };
+    }).filter(Boolean);
+  });
+  return { items: values.flat(), errors };
+}
+const getSearchStories = cachedLoader(loadSearchStories, 30 * 60 * 1000);
+
+// Headlines saying a company launched an investment fund ("Formation Bio unveils $600M fund ..."). Another
+// outlet may report the same money as "Formation raises $600 million", which isn't a funding round.
+const FUND_LAUNCH_RE = /\b(launches|unveils|announces|raises|debuts|opens)\b.*\bfund\b/i;
+
+// Drops rounds whose company is named in a fund-launch headline.
+export function withoutFundLaunches(rounds, stories) {
+  const fundTitles = stories.map((s) => s.title).filter((title) => FUND_LAUNCH_RE.test(title)).map((title) => title.toLowerCase());
+  return rounds.filter((r) => {
+    const core = coreName(r.name);
+    return !core || !fundTitles.some((title) => new RegExp(`\\b${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(title));
+  });
+}
+
 export async function getFundingRounds() {
-  const { items, fetchedAt } = await getLiveNews();
-  // Oldest first, so the earliest report of a round is kept and later coverage only fills gaps.
-  const rounds = [...items].reverse().map(parseRound).filter(Boolean);
-  return { items: mergeRounds(rounds), fetchedAt };
+  const [{ items, fetchedAt }, search] = await Promise.all([getLiveNews(), getSearchStories().then((r) => r.items, () => [])]);
+  const cutoff = Date.now() - MAX_AGE_DAYS * DAY_MS;
+  const stories = [...items, ...search].filter((s) => new Date(s.date).getTime() >= cutoff);
+  const rounds = stories
+    // Oldest first, so the earliest report of a round is kept and later coverage only fills gaps.
+    .sort((a, b) => new Date(a.date) - new Date(b.date))
+    .map(parseRound)
+    .filter(Boolean);
+  return { items: withoutFundLaunches(mergeRounds(rounds), stories), fetchedAt };
 }

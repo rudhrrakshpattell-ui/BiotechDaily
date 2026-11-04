@@ -54,7 +54,7 @@ export default function Startups({ query }) {
         description={
           isMockMode
             ? 'Sample funding rounds (demo mode).'
-            : 'Venture rounds and IPOs picked out of today’s biotech news automatically. Each links to the article that reported it; coverage spans roughly the last two weeks.'
+            : 'Venture rounds and IPOs from the last 30 days, picked out of biotech and pharma news automatically. Each links to the article that reported it, so you can check the details.'
         }
       >
         <dl className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">

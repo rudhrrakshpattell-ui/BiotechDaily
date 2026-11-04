@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeRounds, parseRound } from '../server/funding.js';
+import { mergeRounds, parseRound, withoutFundLaunches } from '../server/funding.js';
 
 // [headline, expected "name|amount|stage"] — null means it must NOT be read as a funding round.
 const cases = [
@@ -22,6 +22,17 @@ const cases = [
   ['OrbiMed raises $3B in new life sciences funds, including $1B+ for Asia', null],
   ['Forbion raises $2.6 billion, its largest fundraise to date', null],
   ['OrbiMed raises $3bn to back global life science players', null],
+  ['Biotech VC Forbion raises record $2.6B to support 30 ‘high-potential’ companies', null],
+  ['Venture builder NeoSci Ventures raises S$70 million for inaugural biotech fund', null],
+  // Buying assets is a deal, not a raise.
+  ["OpenAI-funded Biossil snags Theriva's unwanted antibiotic degrader portfolio for up to $91M", null],
+  // Several companies sharing one total.
+  ['TRexBio, Retension raise $161.7M in IPOs; City, Iambic set proposed offering terms', null],
+  // Labels and marks around names.
+  ['AI Biotech Iambic Gets $150M in IPO Cash for ‘Molecular Superintelligence’ Drug R&D', 'Iambic|$150M|IPO'],
+  ["Cambridge's Neela Biotech Raises £2.1 Million (€1.8 Million) to Turn Waste Into SAF", 'Neela Biotech|£2.1M|Other'],
+  ['Soufflé Therapeutics™ Announces Oversubscribed $135 Million Series B Financing', 'Soufflé Therapeutics|$135M|Series B'],
+  ['Syncona portfolio company OMass Therapeutics raises $310 million', 'OMass Therapeutics|$310M|Other'],
 ];
 
 for (const [title, want] of cases) {
@@ -64,4 +75,15 @@ test('repeat coverage of one round is merged', () => {
     'Estuary|$93M|a,c',
     'Estuary Labs|$10M|d',
   ]);
+});
+
+test("money for a company's own investment fund is not a funding round", () => {
+  const story = (title) => ({ title, summary: '', date: '2026-10-29T00:00:00Z', url: 'https://example.com', source: 's' });
+  const stories = [
+    story("Formation raises $600 million to fix AI's biotech bottleneck"),
+    story('In a Twist, Venture-Backed Biotech Formation Bio Raises Its Own Investment Fund'),
+    story('Dren Bio Raises $350M to Advance Antibody Therapeutics'),
+  ];
+  const rounds = stories.map(parseRound).filter(Boolean);
+  assert.deepEqual(withoutFundLaunches(rounds, stories).map((r) => r.name), ['Dren Bio']);
 });
