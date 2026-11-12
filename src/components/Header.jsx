@@ -6,6 +6,7 @@ import { connectEnabled } from '../connect/enabled.js';
 export const NAV = [
   { href: '/news', label: 'News', icon: 'newspaper' },
   { href: '/companies', label: 'Companies', icon: 'building' },
+  { href: '/drugs', label: 'Drugs', icon: 'flask' },
   { href: '/startups', label: 'Startups', icon: 'rocket' },
   { href: '/media', label: 'Video', icon: 'video' },
   { href: '/podcasts', label: 'Podcasts', icon: 'mic' },

@@ -28,11 +28,12 @@ const Media = lazyPage(() => import('./pages/Media.jsx'));
 const Podcasts = lazyPage(() => import('./pages/Podcasts.jsx'));
 const Connect = lazyPage(() => import('./connect/ConnectApp.jsx'));
 const Privacy = lazyPage(() => import('./pages/Privacy.jsx'));
+const Drugs = lazyPage(() => import('./pages/Drugs.jsx'));
 
 // Loads the code for the page at `pathname` (no-op for Home and unknown paths).
 export function preloadPage(pathname) {
   const [section, id] = pathname.split('/').filter(Boolean);
-  const page = { news: News, companies: id ? CompanyDetail : Companies, startups: Startups, media: Media, podcasts: Podcasts, connect: Connect, privacy: Privacy }[section];
+  const page = { news: News, companies: id ? CompanyDetail : Companies, startups: Startups, media: Media, podcasts: Podcasts, connect: Connect, privacy: Privacy, drugs: Drugs }[section];
   return page ? page.preload().catch(() => {}) : Promise.resolve();
 }
 import { metaFor } from './seo.js';
@@ -48,6 +49,7 @@ function Page({ route }) {
     case 'podcasts': return <Podcasts />;
     case 'connect': return <Connect route={route} />;
     case 'privacy': return id ? <NotFound /> : <Privacy />;
+    case 'drugs': return id ? <NotFound /> : <Drugs query={route.query} />;
     default: return <NotFound />;
   }
 }
@@ -73,7 +75,7 @@ function Shell() {
     const meta = metaFor(route.path, route.query);
     document.title = meta.title;
     document.querySelector('meta[name="description"]')?.setAttribute('content', meta.description);
-  }, [route.path, route.query.category, route.query.trend]);
+  }, [route.path, route.query.category, route.query.trend, route.query.q]);
 
   useEffect(() => {
     const onKey = (e) => {

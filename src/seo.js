@@ -65,6 +65,11 @@ export function metaFor(pathname, query = {}) {
     case 'media':
       if (id) return notFound;
       return { ...page('Biotech videos', 'The latest videos from STAT, Endpoints News, the Broad Institute, Nature and Science, alongside today’s top biotech stories.'), status: 200, index: !query.v };
+    case 'drugs':
+      if (id) return notFound;
+      return query.q
+        ? { ...page(`${query.q.slice(0, 40)}: what it is and what it’s for`, `${query.q.slice(0, 40)} explained in plain words: what it treats, how it works and who makes it, from the official FDA label.`), status: 200, index: false }
+        : { ...page('Explain a drug in plain words', 'Type any medicine and see what it’s used for, how it works and which company makes it, in simple language from official FDA labels.'), status: 200, index: true };
     case 'privacy':
       if (id) return notFound;
       return { ...page('Privacy policy', 'How Spill the Genes and Spill the Genes Connect collect, use and protect your information, and how to delete your account.'), status: 200, index: true };
@@ -77,4 +82,4 @@ export function metaFor(pathname, query = {}) {
 }
 
 // Paths listed in sitemap.xml.
-export const SITEMAP_PATHS = ['/', '/news', '/companies', ...companies.map((c) => `/companies/${c.id}`), '/startups', '/media', '/podcasts', '/connect', '/connect/guidelines', '/privacy'];
+export const SITEMAP_PATHS = ['/', '/news', '/companies', ...companies.map((c) => `/companies/${c.id}`), '/startups', '/media', '/podcasts', '/connect', '/connect/guidelines', '/privacy', '/drugs'];

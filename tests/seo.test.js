@@ -50,3 +50,12 @@ test('Connect: landing and guidelines are indexable; member pages never are', ()
   assert.equal(metaFor('/connect/u/ada/followers/extra').status, 404);
   assert.equal(metaFor('/connect/nope').status, 404);
 });
+
+test('drug pages: the search page is indexed, individual lookups are not', () => {
+  assert.equal(metaFor('/drugs').index, true);
+  const lookup = metaFor('/drugs', { q: 'Ozempic' });
+  assert.equal(lookup.status, 200);
+  assert.equal(lookup.index, false);
+  assert.match(lookup.title, /^Ozempic: what it is/);
+  assert.equal(metaFor('/drugs/extra').status, 404);
+});

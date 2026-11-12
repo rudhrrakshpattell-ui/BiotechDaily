@@ -12,6 +12,7 @@
 //   GET {BASE}/podcasts                                          -> Podcast[]
 //   GET {BASE}/search?q=                                         -> { news, companies, startups, videos, episodes }
 //   GET {BASE}/trending                                          -> { companies, themes, windowHours, documents }
+//   GET {BASE}/drugs?q=                                          -> plain-language drug explainer (server/drugs.js)
 import { queryNews, queryCompanies, queryStartups, queryVideos, searchAll } from './queries.js';
 import { computeTrending } from './trending.js';
 
@@ -66,6 +67,8 @@ export const api = {
   getPodcasts: () => request('/podcasts', null, (_, { podcasts }) => podcasts),
   search: (q) => request('/search', { q }, (_, data) => searchAll(data, q)),
   getTrending: () => request('/trending', null, (_, data) => computeTrending(data)),
+  // Live only: in mock mode there's no drug database to ask.
+  getDrug: (q) => request('/drugs', { q }, () => ({ found: false, query: q, suggestions: [], demo: true })),
 };
 
 export const isMockMode = !API_BASE;

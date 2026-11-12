@@ -38,6 +38,9 @@
     },
     "api/page.js": {
       "includeFiles": "dist/index.html"
+    },
+    "api/drugs.js": {
+      "maxDuration": 60
     }
   },
   "images": {
