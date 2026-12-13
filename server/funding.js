@@ -13,18 +13,29 @@ const VERB_RE = new RegExp(`\\s(${RAISE_VERBS}|${WEAK_VERBS})\\b`, 'i');
 const STRONG_RE = new RegExp(`^(${RAISE_VERBS})$`, 'i');
 const FINANCING_RE = /\b(series [a-h]|seed|pre-seed|ipo|financing|funding|round|venture|private placement)\b/i;
 // Headlines with money in them that are about something other than a company raising capital.
-const EXCLUDE_RE = /\b(deal|pact|acqui\w*|buyout|merger|licens\w*|partnership|collaboration|contract|settle\w*|lawsuit|layoffs?|prospect|market to|fund (?:launch|close)|vc firm|biotech vc|venture builder|first close|investment fund|inaugural [\w ]{0,24}fund|new [\w ]{0,24}funds?|largest fundraise|for up to|to (?:back|invest in) [\w ]{0,30}(?:players|companies|startups|biotechs))\b/i;
-const NOT_A_NAME = /\b(ceo|founder|former|executive|biotechs|startups|investors)\b/i;
+const EXCLUDE_RE = /\b(deal|pact|acqui\w*|buyout|merger|licens\w*|partnership|collaboration|contract|settle\w*|lawsuit|layoffs?|prospect|market to|fund (?:launch|close)|vc firm|biotech vc|venture builder|first close|investment fund|inaugural [\w ]{0,24}fund|new [\w ]{0,24}funds?|largest fundraise|for up to|up to \$|price target|valuation|maintains|upgrades|downgrades|stock price|to (?:back|invest in) [\w ]{0,30}(?:players|companies|startups|biotechs))\b/i;
+const NOT_A_NAME = /\b(ceo|founder|former|executive|biotechs|startups|investors|firm|company)\b/i;
 // Buying drugs or rights with money is a deal, not a raise: "Biossil snags Theriva's ... portfolio for up to $91M".
 const ASSET_DEAL_RE = /\b(snags|buys|acquires|picks up|grabs|scoops up)\b.*\b(portfolio|assets?|rights|programs?)\b/i;
 // Labels in front of a name that aren't part of it: "AI Biotech Iambic", "Cambridge's Neela Biotech".
-const DESCRIPTOR = /^(ai|biotech|pharma|startup|drugmaker|unicorn)$/i;
+const DESCRIPTOR = /^(ai|biotech|pharma|startup|drugmaker|unicorn|exclusive|big|british|american|chinese|china|german|french|swiss|dutch|indian|japanese|korean|israeli|danish|swedish|uk|us|eu|company|firm|[a-z]+-(?:founded|based|led)|peptide|drug|lab|robotics)$/i;
 
 const FX_TO_USD = { $: 1, US$: 1, USD: 1, '€': 1.1, EUR: 1.1, '£': 1.3, GBP: 1.3, CHF: 1.1 };
 
 function parseAmount(title) {
+  // "NT$900 Million (approximately US$28 Million)": use the US$ figure; other dollars without one are skipped.
+  const us = title.match(/US\$\s?\d/);
+  if (us) title = title.slice(us.index);
+  else if (/\b(?:NT|HK|S|A|C|R|NZ)\$\s?\d/.test(title)) return null;
+  // "$500,000": a figure with thousands separators and no million/billion is in units, not millions.
+  const units = title.match(/(?:US\$|\$|€|£)\s?(\d{1,3}(?:,\d{3})+)(?!\s?(?:million|billion|mn|bn|m|b)\b)/i);
+  if (units) {
+    const millions = Number(units[1].replace(/,/g, '')) / 1e6;
+    if (millions < 1) return null; // too small to track
+  }
   const m =
-    title.match(/(US\$|USD|\$|€|EUR|£|GBP|CHF)\s?(\d+(?:[.,]\d+)?)\s?(billion|bn|b|million|mn|m)?\b/i) ??
+    // The unit is required: a bare "$17" is a share price ("prices IPO at $17"), not a round.
+    title.match(/(US\$|USD|\$|€|EUR|£|GBP|CHF)\s?(\d+(?:[.,]\d+)?)\s?(billion|bn|b|million|mn|m)\b/i) ??
     title.match(/(\d+(?:\.\d+)?)\s?(million|m|billion|bn)\s?(euros?|dollars?|pounds?)/i);
   if (!m) return null;
   let symbol, value, unit;
@@ -32,7 +43,7 @@ function parseAmount(title) {
     [value, unit] = [m[1], m[2]];
     symbol = /euro/i.test(m[3]) ? '€' : /pound/i.test(m[3]) ? '£' : '$';
   } else {
-    [symbol, value, unit] = [m[1].toUpperCase() === 'US$' ? 'US$' : m[1], m[2], m[3] ?? 'm'];
+    [symbol, value, unit] = [m[1].toUpperCase() === 'US$' ? 'US$' : m[1], m[2], m[3]];
   }
   const n = Number(value.replace(',', '.'));
   const millions = /^b/i.test(unit) ? n * 1000 : n;
@@ -54,7 +65,9 @@ function parseStage(text) {
 // Company = the run of capitalized words right before the verb: "RNAi drug specialist ADARx raises" -> "ADARx".
 function parseCompany(beforeVerb) {
   // "Biogen-backed Estuary" / "OpenAI-funded Biossil" -> "Estuary" / "Biossil".
-  const tokens = beforeVerb.replace(/[’']s$/, '').replace(/[™®]/g, '').split(/\s+/).filter((w) => !/-(backed|funded)$/i.test(w));
+  // "Big Pharma-backed Enara" -> "Enara"; "Exclusive: Boltz" -> "Boltz".
+  const cleaned = beforeVerb.replace(/^.*\b[\w.]+-(?:backed|funded)\s+/i, '').replace(/^(?:exclusive|update|breaking)\s*:\s*/i, '');
+  const tokens = cleaned.replace(/[’']s$/, '').replace(/[™®]/g, '').split(/\s+/);
   const name = [];
   for (let i = tokens.length - 1; i >= 0 && name.length < 5; i--) {
     const t = tokens[i].replace(/[,:;“”"]/g, '');
@@ -97,7 +110,8 @@ export function parseRound(story) {
   const verb = title.match(VERB_RE);
   if (!verb) return null;
   // "TRexBio, Retension raise $161.7M in IPOs": several companies sharing one total.
-  if (/,\s*\S+\s*$/.test(title.slice(0, verb.index))) return null;
+  // (a lead-in clause is fine: "Targeting the dark genome, Enara raises ...").
+  if (/\b[A-Z][\w-]*,\s*\S+\s*$/.test(title.slice(0, verb.index))) return null;
   if (!STRONG_RE.test(verb[1]) && !FINANCING_RE.test(title)) return null;
   const amount = parseAmount(title.slice(verb.index));
   if (!amount) return null;
@@ -130,13 +144,21 @@ export function parseRound(story) {
 
 // Words that don't identify a company: "City Therapeutics" and "City" are the same startup.
 const NAME_SUFFIX = /\b(therapeutics|therapeutic|bio|biotech|biosciences?|biotherapeutics|pharma\w*|medicines?|inc|ltd|labs?|health|sciences?)\b/gi;
-const coreName = (name) => name.toLowerCase().replace(NAME_SUFFIX, ' ').replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/)[0] ?? '';
+const nameWords = (name) => name.toLowerCase().replace(NAME_SUFFIX, ' ').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length >= 3);
+const coreName = (name) => nameWords(name)[0] ?? '';
+const DAY = 24 * 3600 * 1000;
 
 // Two reports of one round: the same core company name and amounts within 20% (outlets round differently,
 // or count committed versus closed money).
 export function sameRound(a, b) {
-  if (a.currency !== b.currency || !coreName(a.name) || coreName(a.name) !== coreName(b.name)) return false;
-  return Math.abs(a.amountM - b.amountM) <= 0.2 * Math.max(a.amountM, b.amountM);
+  const close = (pct) => Math.abs(a.amountM - b.amountM) <= pct * Math.max(a.amountM, b.amountM);
+  const days = Math.abs(new Date(a.date) - new Date(b.date)) / DAY;
+  const wordsB = new Set(nameWords(b.name));
+  const sharedName = nameWords(a.name).some((w) => wordsB.has(w));
+  // Same company: outlets round differently or count committed vs closed money (IPOs get upsized).
+  if (sharedName) return close(a.stage === 'IPO' || b.stage === 'IPO' ? 0.35 : 0.2) && days <= 21;
+  // Different names for one big round ("Demis Hassabis raises $5B" = Isomorphic Labs): same amount within days.
+  return a.amountM >= 100 && close(0.02) && days <= 3;
 }
 
 // Folds repeat coverage of a round into its earliest report. Expects rounds oldest first.
@@ -173,12 +195,19 @@ async function loadSearchStories() {
       const source = stripHtml(text(it.source)) || raw.split(' - ').at(-1);
       const date = parseDate(it.pubDate);
       const link = text(Array.isArray(it.link) ? it.link[0] : it.link);
-      return date && link && { title: raw.replace(/\s+-\s+[^-]+$/, ''), summary: '', url: link, source, date: date.toISOString() };
+      const title = raw.replace(/\s+-\s+[^-]+$/, '');
+      if (!isLifeScience(title)) return null;
+      return date && link && { title, summary: '', url: link, source, date: date.toISOString() };
     }).filter(Boolean);
   });
   return { items: values.flat(), errors };
 }
 const getSearchStories = cachedLoader(loadSearchStories, 30 * 60 * 1000);
+
+// Search results have no summary and match "biotech" anywhere on the page, so a headline has to be about
+// medicine or biology itself (keeps out e.g. "Ocean Atomics raises $75M for floating nuclear reactors").
+const LIFE_SCIENCE_RE = /\b(bio\w*|pharma\w*|therap\w*|drugs?|medic\w*|cancer|tumou?r|vaccines?|clinic\w*|disease|genes?|genom\w*|genetic\w*|cells?|rna|dna|antibod\w*|health\w*|patients?|diagnos\w*|proteins?|molecul\w*|life sciences?|treat\w*|cures?|immun\w*|neuro\w*|cardi\w*|oncolog\w*|ADCs?|peptides?|obesity|diabetes|alzheimer\w*|parkinson\w*|rare|\w+therapeutics)\b/i;
+export const isLifeScience = (title) => LIFE_SCIENCE_RE.test(title);
 
 // Headlines saying a company launched an investment fund ("Formation Bio unveils $600M fund ..."). Another
 // outlet may report the same money as "Formation raises $600 million", which isn't a funding round.

@@ -49,7 +49,7 @@ export function metaFor(pathname, query = {}) {
         : { ...page('Biotech news today', 'Live biotech news from STAT, Fierce Biotech, BioPharma Dive, GEN and more: research breakthroughs, clinical readouts, approvals and deals.'), status: 200, index: !query.q };
     }
     case 'companies': {
-      if (!id) return { ...page('Top 10 biotech companies', 'Profiles of Genentech, Amgen, Moderna, BioNTech, Vertex, Regeneron, Gilead, Biogen, Alnylam and CSL: medicines, pipelines and milestones.'), status: 200, index: true };
+      if (!id) return { ...page('Top biotech and pharma companies', `Profiles of ${companies.length} leading biotech and pharma companies, from Genentech, Moderna and Vertex to Pfizer, Eli Lilly and Novo Nordisk: medicines, pipelines and milestones.`), status: 200, index: true };
       const c = companies.find((x) => x.id === id);
       if (!c) return notFound;
       const products = c.products.slice(0, 3).map((p) => p.name).join(', ');

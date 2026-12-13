@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeRounds, parseRound, withoutFundLaunches } from '../server/funding.js';
+import { isLifeScience, mergeRounds, parseRound, withoutFundLaunches } from '../server/funding.js';
 
 // [headline, expected "name|amount|stage"] — null means it must NOT be read as a funding round.
 const cases = [
@@ -24,6 +24,23 @@ const cases = [
   ['OrbiMed raises $3bn to back global life science players', null],
   ['Biotech VC Forbion raises record $2.6B to support 30 ‘high-potential’ companies', null],
   ['Venture builder NeoSci Ventures raises S$70 million for inaugural biotech fund', null],
+  // Not funding: analyst price targets, valuations, credit lines.
+  ['RBC Capital maintains Krystal Biotech at Outperform, raises price target to $385', null],
+  ['H.C. Wainwright raises Moleculin Biotech stock price target to $56 By Investing.com', null],
+  ['Exclusive: Leash Bio raises seed round at $30M valuation', null],
+  ['Ro secures up to $2B from General Catalyst to get more customers', null],
+  // Currencies and units.
+  ['Onward Therapeutics Closes NT$900 Million (approximately US$28 Million) Series B', 'Onward Therapeutics|$28M|Series B'],
+  ['CPR Therapeutics Closes $500,000 Seed-B Round to Advance Cardiac Arrest Device', null],
+  // Names with labels in front.
+  ['Big Pharma-backed Enara raises $117M to search for T cell engager targets', 'Enara|$117M|Other'],
+  ['Exclusive: Boltz raises $110M as usage of its AI drug design software jumps 50-fold', 'Boltz|$110M|Other'],
+  ['British Biotech Enara Bio Raises $117m in Upsized Series C Round', 'Enara Bio|$117M|Series C'],
+  ['Novo Holdings-backed Windward Bio raises $175 million in US IPO', 'Windward Bio|$175M|IPO'],
+  ['Patient-Founded Biotech Company Amatica Raises $3.7 Million', 'Amatica|$3.7M|Other'],
+  ['China AI Biotech Firm Raises $200 Million in Oman-Backed Round', null],
+  ['Windward Bio prices IPO at $17, shares jump 68% on first day', null],
+  ['AI Peptide Drug Lab Capable Raises $38M Seed to Automate Drug Discovery', 'Capable|$38M|Seed'],
   // Buying assets is a deal, not a raise.
   ["OpenAI-funded Biossil snags Theriva's unwanted antibiotic degrader portfolio for up to $91M", null],
   // Several companies sharing one total.
@@ -86,4 +103,25 @@ test("money for a company's own investment fund is not a funding round", () => {
   ];
   const rounds = stories.map(parseRound).filter(Boolean);
   assert.deepEqual(withoutFundLaunches(rounds, stories).map((r) => r.name), ['Dren Bio']);
+});
+
+test('one round reported under different names or currencies is merged', () => {
+  const round = (title, date) => parseRound({ title, summary: '', date, url: 'https://example.com', source: 's' });
+  const merged = mergeRounds([
+    round('Isomorphic Labs raises $5B series C months after $2.1B round', '2026-11-17T00:00:00Z'),
+    round('Demis Hassabis Raises $5 Billion in His Quest to Solve All Disease', '2026-11-18T00:00:00Z'),
+    round('Pheno raises $24M as race to develop myelin-repair drugs gathers pace', '2026-12-09T00:00:00Z'),
+    round('Pheno Therapeutics Raises £18M in Series A Funding', '2026-12-09T00:00:00Z'),
+    round('Sanofi-backed Windward Bio raises $225 million in its Nasdaq IPO', '2026-11-13T00:00:00Z'),
+    round('Windward nets $175M IPO, bringing 2026 biotech debuts to 35', '2026-11-13T00:00:00Z'),
+    round('Targeting the dark genome, Enara raises $117M for new cancer drugs', '2026-12-09T00:00:00Z'),
+    round('British Biotech Enara Bio Raises $117m in Upsized Series C Round', '2026-12-11T00:00:00Z'),
+  ]);
+  assert.deepEqual(merged.map((r) => r.name), ['Isomorphic Labs', 'Pheno Therapeutics', 'Windward Bio', 'Enara Bio']);
+});
+
+test('search headlines must be about life sciences', () => {
+  assert.equal(isLifeScience('Ocean Atomics raises $75M seed round to build floating nuclear reactors'), false);
+  assert.equal(isLifeScience('Enara raises $117M for new cancer drugs'), true);
+  assert.equal(isLifeScience('Altay Therapeutics Closes $37 Million Series A'), true);
 });
